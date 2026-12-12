@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>게임 보너스 시간</title>
+<style>
+:root{--bg:#eef2f7;--card:#fff;--text:#1b2433;--sub:#6a7588;--line:#dde3ec;--a:#2f6bff;--a2:#ff7a1a;--add:#16a34a;--sub-btn:#e5484d;--chip:#f1f4f9;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#0f141c;--card:#192130;--text:#eef2f9;--sub:#93a0b5;--line:#2a3447;--a:#6b95ff;--a2:#ff9a4d;--add:#34c26a;--sub-btn:#ff6b70;--chip:#222c3e}}
+*{box-sizing:border-box}
+body{margin:0 auto;background:var(--bg);color:var(--text);font-family:"Pretendard","Noto Sans KR","Apple SD Gothic Neo",system-ui,sans-serif;max-width:560px;padding:20px 16px 40px}
+h1{font-size:22px;margin:4px 0 16px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-6px 0 6px;color:var(--sub);font-size:14px}
+.sync{font-size:12px;color:var(--sub);margin-bottom:12px;min-height:16px}
+.sync.off{color:var(--sub-btn)}
+.kid{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:16px}
+.name{width:100%;font-size:18px;font-weight:700;background:none;border:0;color:var(--text);padding:4px 0;font-family:inherit}
+.name:focus{outline:2px solid var(--a);border-radius:6px}
+.name[readonly]{pointer-events:none}
+.time{font-size:56px;font-weight:800;text-align:center;margin:10px 0 2px;font-variant-numeric:tabular-nums;letter-spacing:-1px}
+.k0 .time{color:var(--a)}.k1 .time{color:var(--a2)}
+.time.zero{color:var(--sub)!important}
+.hint{text-align:center;color:var(--sub);font-size:13px;margin-bottom:14px;min-height:18px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+button{font-family:inherit;font-size:17px;font-weight:700;border:0;border-radius:12px;padding:15px 0;cursor:pointer;color:#fff}
+button:active{transform:scale(.97)}
+button:focus-visible{outline:3px solid var(--a);outline-offset:2px}
+.add{background:var(--add)}.rem{background:var(--sub-btn)}
+.ghost{background:var(--chip);color:var(--text);font-size:14px;padding:11px 0;font-weight:600}
+.lockbtn{padding:9px 14px;font-size:14px;color:var(--text)}
+.log{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.log summary{color:var(--sub);font-size:13px;cursor:pointer}
+.log ul{list-style:none;margin:8px 0 0;padding:0;font-size:14px;max-height:150px;overflow-y:auto}
+.log li{display:flex;justify-content:space-between;padding:5px 0;color:var(--sub)}
+.log b.p{color:var(--add)}.log b.m{color:var(--sub-btn)}
+.foot{display:flex;justify-content:center;gap:4px}
+.foot button{background:none;color:var(--sub);font-size:13px;font-weight:500;text-decoration:underline;padding:8px 12px}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:20px;z-index:20}
+#modal[hidden]{display:none}
+#mbody{background:var(--card);border-radius:16px;padding:20px;width:100%;max-width:340px}
+#mbody h2{margin:0 0 6px;font-size:18px}
+#mbody p{margin:0 0 12px;color:var(--sub);font-size:14px}
+#mbody input{width:100%;font-size:24px;text-align:center;letter-spacing:6px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);margin-bottom:6px;font-family:inherit}
+.err{color:var(--sub-btn);font-size:13px;min-height:18px;margin-bottom:8px}
+</style>
+</head>
+<body>
+<h1>게임 보너스 시간</h1>
+<div class="bar"><span id="mode"></span><button id="lockBtn" class="ghost lockbtn"></button></div>
+<div class="sync" id="sync"></div>
+<div id="app"></div>
+<div class="foot" id="foot"></div>
+<div id="modal" hidden><div id="mbody"></div></div>
+<script>
+var DB="https://bonus-time-38463-default-rtdb.asia-southeast1.firebasedatabase.app/bonus";
+var DEF=["윤성","윤우"];
+var state={kids:[{name:DEF[0],min:0},{name:DEF[1],min:0}],logs:[[],[]]};
+var loaded=false,online=null,admin=false,lastAct=0,logOpen=[false,false];
+var PINKEY="bonus-pin-v1";
+
+function getPin(){try{return localStorage.getItem(PINKEY)||"0102";}catch(e){return "0102";}}
+function setPin(p){try{localStorage.setItem(PINKEY,p);}catch(e){}}
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function pad(n){return (n<10?"0":"")+n;}
+function fmt(m){var h=Math.floor(m/60),r=m%60;return h>0?h+"시간 "+pad(r)+"분":r+"분";}
+function fmtTs(ts){var d=new Date(ts);return (d.getMonth()+1)+"/"+d.getDate()+" "+pad(d.getHours())+":"+pad(d.getMinutes());}
+
+function api(path,method,body,query){
+  var opt={method:method};
+  if(body!==undefined)opt.body=JSON.stringify(body);
+  return fetch(DB+path+".json"+(query||""),opt).then(function(r){
+    if(!r.ok)throw new Error("http "+r.status);
+    return r.json();
+  });
+}
+
+function load(){
+  return api("/kids","GET").then(function(d){
+    for(var i=0;i<2;i++){
+      var x=(d&&d[i])?d[i]:{};
+      state.kids[i].name=x.name||DEF[i];
+      state.kids[i].min=(typeof x.min==="number")?x.min:0;
+    }
+    loaded=true;online=true;
+    return Promise.all([loadLog(0),loadLog(1)]);
+  }).then(render).catch(function(){online=false;renderChrome();});
+}
+
+function loadLog(i){
+  return api("/log/"+i,"GET",undefined,"?orderBy=%22%24key%22&limitToLast=30").then(function(d){
+    var arr=[];
+    if(d){Object.keys(d).sort().reverse().forEach(function(k){arr.push(d[k]);});}
+    state.logs[i]=arr;
+  });
+}
+
+function change(i,delta){
+  if(!admin)return;
+  lastAct=Date.now();
+  var cur=state.kids[i].min;
+  var real=Math.max(0,cur+delta)-cur;
+  if(!real)return;
+  state.kids[i].min=cur+real;
+  render();
+  var up={};
+  up["kids/"+i+"/min"]={".sv":{"increment":real}};
+  up["kids/"+i+"/name"]=state.kids[i].name;
+  api("","PATCH",up).then(function(){
+    return api("/log/"+i,"POST",{d:real,ts:{".sv":"timestamp"}});
+  }).then(load).catch(function(){online=false;load();});
+}
+
+function renameKid(i,name){
+  if(!admin)return;
+  state.kids[i].name=name;
+  api("/kids/"+i+"/name","PUT",name).then(load).catch(function(){online=false;load();});
+}
+
+function resetAll(){
+  var body={kids:{}};
+  for(var i=0;i<2;i++){body.kids[i]={name:state.kids[i].name,min:0};}
+  state.kids.forEach(function(k){k.min=0;});state.logs=[[],[]];render();
+  api("","PUT",body).then(load).catch(function(){online=false;load();});
+}
+
+function render(){
+  renderChrome();
+  var ae=document.activeElement;
+  if(ae&&ae.classList&&ae.classList.contains("name"))return;
+  var html="";
+  state.kids.forEach(function(k,i){
+    var logs=state.logs[i].map(function(l){
+      return '<li><span>'+fmtTs(l.ts||0)+'</span><b class="'+(l.d>0?'p':'m')+'">'+(l.d>0?'+':'')+l.d+'분</b></li>';
+    }).join("")||'<li>기록이 없어요</li>';
+    var t=loaded?fmt(k.min):"…";
+    html+='<section class="kid k'+i+'"><input class="name" data-i="'+i+'" value="'+esc(k.name)+'" maxlength="10"'+(admin?'':' readonly')+' aria-label="이름">'
+    +'<div class="time'+(loaded&&k.min===0?' zero':'')+'">'+t+'</div>'
+    +'<div class="hint">'+(loaded&&k.min===0?'남은 보너스 시간이 없어요':'남은 보너스 시간')+'</div>'
+    +(admin?'<div class="row"><button class="add" data-i="'+i+'" data-d="5">+5분</button><button class="rem" data-i="'+i+'" data-d="-5">−5분</button></div>':'')
+    +(admin?'<div class="row"><button class="ghost" data-i="'+i+'" data-d="30">+30분</button><button class="ghost" data-i="'+i+'" data-d="-30">−30분</button></div>':'')
+    +'<details class="log" data-i="'+i+'"'+(logOpen[i]?' open':'')+'><summary>최근 기록</summary><ul>'+logs+'</ul></details></section>';
+  });
+  document.getElementById("app").innerHTML=html;
+}
+
+function renderChrome(){
+  document.getElementById("mode").textContent=admin?"🔓 관리자 모드":"🔒 보기 전용";
+  document.getElementById("lockBtn").textContent=admin?"잠그기":"관리자 잠금 해제";
+  document.getElementById("foot").innerHTML=admin?'<button id="pinBtn">PIN 변경</button><button id="resetAll">전체 초기화</button>':'';
+  var s=document.getElementById("sync");
+  if(online===false){s.textContent="인터넷 연결을 확인하는 중이에요";s.className="sync off";}
+  else if(online===true){s.textContent="모든 기기와 연결됨";s.className="sync";}
+  else{s.textContent="불러오는 중…";s.className="sync";}
+}
+
+var modal=document.getElementById("modal"),mbody=document.getElementById("mbody");
+function closeModal(){modal.hidden=true;mbody.innerHTML="";}
+function openModal(title,msg,withInput,okText,onOk){
+  mbody.innerHTML='<h2>'+title+'</h2><p>'+msg+'</p>'+(withInput?'<input id="pinIn" type="password" inputmode="numeric" maxlength="8" autocomplete="off">':'')+'<div class="err" id="merr"></div><div class="row"><button class="ghost" id="mcancel">취소</button><button class="add" id="mok">'+okText+'</button></div>';
+  modal.hidden=false;
+  var inp=document.getElementById("pinIn");if(inp)inp.focus();
+  document.getElementById("mcancel").onclick=closeModal;
+  document.getElementById("mok").onclick=function(){var r=onOk(inp?inp.value:"");if(r){document.getElementById("merr").textContent=r;}else{closeModal();}};
+  if(inp)inp.onkeydown=function(e){if(e.key==="Enter")document.getElementById("mok").click();};
+}
+
+document.getElementById("app").addEventListener("click",function(e){
+  var b=e.target.closest("button[data-d]");if(!b)return;
+  change(+b.dataset.i,+b.dataset.d);
+});
+document.getElementById("app").addEventListener("change",function(e){
+  if(e.target.classList.contains("name")){
+    renameKid(+e.target.dataset.i,e.target.value.trim()||DEF[+e.target.dataset.i]);
+  }
+});
+document.getElementById("app").addEventListener("toggle",function(e){
+  var d=e.target;if(d.dataset&&d.dataset.i!==undefined){logOpen[+d.dataset.i]=d.open;}
+},true);
+document.getElementById("lockBtn").addEventListener("click",function(){
+  if(admin){admin=false;render();return;}
+  openModal("관리자 확인","PIN 번호를 입력하세요.",true,"확인",function(v){
+    if(v===getPin()){admin=true;lastAct=Date.now();render();return "";}
+    return "PIN이 맞지 않아요";
+  });
+});
+document.getElementById("foot").addEventListener("click",function(e){
+  if(!admin)return;
+  if(e.target.id==="resetAll"){
+    openModal("전체 초기화","두 명의 시간과 기록을 모두 0으로 되돌릴까요?",false,"초기화",function(){resetAll();return "";});
+  }
+  if(e.target.id==="pinBtn"){
+    openModal("PIN 변경","이 기기의 새 PIN을 숫자 4~8자리로 입력하세요.",true,"변경",function(v){
+      if(!/^\d{4,8}$/.test(v))return "숫자 4~8자리로 입력하세요";
+      setPin(v);return "";
+    });
+  }
+});
+document.addEventListener("click",function(){lastAct=Date.now();});
+setInterval(function(){if(admin&&Date.now()-lastAct>180000){admin=false;render();}},5000);
+setInterval(function(){if(!document.hidden)load();},6000);
+document.addEventListener("visibilitychange",function(){if(!document.hidden)load();});
+
+render();
+load();
+</script>
+</body>
+</html>
